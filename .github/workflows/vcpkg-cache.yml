@@ -1,0 +1,50 @@
+name: Refresh vcpkg cache
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Keep the Windows x64 vcpkg binary cache warm without producing KiCad releases.
+    - cron: "17 3 */5 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vcpkg-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  refresh_vcpkg_cache:
+    runs-on: windows-2022
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v3
+
+      - name: Restore vcpkg cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\\Users\\runneradmin\\AppData\\Local\\vcpkg\\archives
+          key: vcpkg-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-
+
+      - name: Configure
+        run: ./build.ps1 -Config -UseMsvcCmake $False
+
+      - name: Init tools
+        run: ./build.ps1 -Init
+
+      - name: Setup environment
+        run: ./build.ps1 -Env -Arch x64
+
+      - name: Prepare vcpkg dependencies
+        run: ./build.ps1 -Vcpkg -Arch x64
+
+      - name: Save vcpkg cache
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          key: vcpkg-${{ runner.os }}-${{ github.run_id }}
+          path: C:\\Users\\runneradmin\\AppData\\Local\\vcpkg\\archives
