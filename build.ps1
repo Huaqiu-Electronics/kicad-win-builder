@@ -1314,72 +1314,75 @@ function Start-Prepare-Package {
     # -------------------------------------------------------------------------
     # Install edge-headless (HQ Edge runtime) beside kicad.exe
     # -------------------------------------------------------------------------
-    # The HQ_EDGE_LAUNCHER resolves edge-headless relative to the kicad.exe
-    # directory, so the staged layout must be exactly:
-    #   <kicad.exe dir>\edge-headless\bin\node.exe
-    #   <kicad.exe dir>\edge-headless\bin\hq-edge-server.cjs
-    #   <kicad.exe dir>\edge-headless\bin\dsh.cmd
-    Write-Host "Installing edge-headless $edgeHeadlessVersion..." -ForegroundColor Yellow
+    if( -not $lite )
+    {
+        # The HQ_EDGE_LAUNCHER resolves edge-headless relative to the kicad.exe
+        # directory, so the staged layout must be exactly:
+        #   <kicad.exe dir>\edge-headless\bin\node.exe
+        #   <kicad.exe dir>\edge-headless\bin\hq-edge-server.cjs
+        #   <kicad.exe dir>\edge-headless\bin\dsh.cmd
+        Write-Host "Installing edge-headless $edgeHeadlessVersion..." -ForegroundColor Yellow
 
-    $edgeHeadlessZipPath = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath $edgeHeadlessAsset
+        $edgeHeadlessZipPath = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath $edgeHeadlessAsset
 
-    Get-Tool -ToolName "edge-headless" `
-             -Url $edgeHeadlessDownload `
-             -DestPath $edgeHeadlessZipPath `
-             -DownloadPath $edgeHeadlessZipPath `
-             -Checksum $edgeHeadlessChecksum `
-             -ExtractZip $False
+        Get-Tool -ToolName "edge-headless" `
+                 -Url $edgeHeadlessDownload `
+                 -DestPath $edgeHeadlessZipPath `
+                 -DownloadPath $edgeHeadlessZipPath `
+                 -Checksum $edgeHeadlessChecksum `
+                 -ExtractZip $False
 
-    $edgeHeadlessTempDir = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath "edge-headless-temp"
-    if (Test-Path $edgeHeadlessTempDir) { Remove-Item $edgeHeadlessTempDir -Recurse -Force }
+        $edgeHeadlessTempDir = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath "edge-headless-temp"
+        if (Test-Path $edgeHeadlessTempDir) { Remove-Item $edgeHeadlessTempDir -Recurse -Force }
 
-    # Extract using 7za (same path as bun/uv above)
-    & 7za x $edgeHeadlessZipPath -o"$edgeHeadlessTempDir" -y > $null
-    if ($LastExitCode -ne 0) {
-        Write-Error "Failed to extract edge-headless"
-        Exit [ExitCodes]::ExtractionFailure
-    }
-
-    # The release ZIP root contains a single `edge-headless/` folder
-    $edgeHeadlessZipRoot = Join-Path -Path $edgeHeadlessTempDir -ChildPath "edge-headless"
-    if( -not (Test-Path $edgeHeadlessZipRoot) ) {
-        Write-Error "edge-headless ZIP does not contain the expected edge-headless/ root folder"
-        Exit [ExitCodes]::ExtractionFailure
-    }
-
-    # Drop the DSH per-user profile cache (dsh/.dsh). The upstream release asset
-    # bundles a machine-specific profile: tens of thousands of node_modules
-    # files with >260-char paths (which NSIS cannot package under the stage
-    # root) plus a .credentials.yaml. It is recreated by the CLI on first use
-    # and must never be shipped to end users. (Targeted path, no recursive
-    # scan: the tree itself contains >260-char paths.)
-    $edgeHeadlessDshCache = Join-Path -Path $edgeHeadlessZipRoot -ChildPath "dsh\.dsh"
-    if( Test-Path $edgeHeadlessDshCache ) {
-        Write-Host "Removing edge-headless per-user cache: $edgeHeadlessDshCache"
-        try {
-            Remove-Item $edgeHeadlessDshCache -Recurse -Force -ErrorAction Stop
-        } catch {
-            # Some files inside the cache exceed MAX_PATH; bypass the length
-            # limit via the extended-path prefix (works with or without the
-            # LongPathsEnabled OS policy).
-            [System.IO.Directory]::Delete("\\?\" + $edgeHeadlessDshCache, $true)
-        }
-    }
-
-    $edgeHeadlessDest = Join-Path -Path $destBin -ChildPath "edge-headless"
-    if( Test-Path $edgeHeadlessDest ) { Remove-Item $edgeHeadlessDest -Recurse -Force }
-    Move-Item -Path $edgeHeadlessZipRoot -Destination $edgeHeadlessDest
-    Remove-Item $edgeHeadlessTempDir -Recurse -Force
-
-    # Integrity gate: never ship a partially extracted runtime
-    foreach( $edgeHeadlessRequiredFile in @("bin\node.exe", "bin\hq-edge-server.cjs", "bin\dsh.cmd") ) {
-        if( -not (Test-Path (Join-Path $edgeHeadlessDest $edgeHeadlessRequiredFile)) ) {
-            Write-Error "edge-headless staging is missing expected file: $edgeHeadlessRequiredFile"
+        # Extract using 7za (same path as bun/uv above)
+        & 7za x $edgeHeadlessZipPath -o"$edgeHeadlessTempDir" -y > $null
+        if ($LastExitCode -ne 0) {
+            Write-Error "Failed to extract edge-headless"
             Exit [ExitCodes]::ExtractionFailure
         }
-    }
 
-    Write-Host "edge-headless $edgeHeadlessVersion installed successfully" -ForegroundColor Green
+        # The release ZIP root contains a single `edge-headless/` folder
+        $edgeHeadlessZipRoot = Join-Path -Path $edgeHeadlessTempDir -ChildPath "edge-headless"
+        if( -not (Test-Path $edgeHeadlessZipRoot) ) {
+            Write-Error "edge-headless ZIP does not contain the expected edge-headless/ root folder"
+            Exit [ExitCodes]::ExtractionFailure
+        }
+
+        # Drop the DSH per-user profile cache (dsh/.dsh). The upstream release asset
+        # bundles a machine-specific profile: tens of thousands of node_modules
+        # files with >260-char paths (which NSIS cannot package under the stage
+        # root) plus a .credentials.yaml. It is recreated by the CLI on first use
+        # and must never be shipped to end users. (Targeted path, no recursive
+        # scan: the tree itself contains >260-char paths.)
+        $edgeHeadlessDshCache = Join-Path -Path $edgeHeadlessZipRoot -ChildPath "dsh\.dsh"
+        if( Test-Path $edgeHeadlessDshCache ) {
+            Write-Host "Removing edge-headless per-user cache: $edgeHeadlessDshCache"
+            try {
+                Remove-Item $edgeHeadlessDshCache -Recurse -Force -ErrorAction Stop
+            } catch {
+                # Some files inside the cache exceed MAX_PATH; bypass the length
+                # limit via the extended-path prefix (works with or without the
+                # LongPathsEnabled OS policy).
+                [System.IO.Directory]::Delete("\\?\" + $edgeHeadlessDshCache, $true)
+            }
+        }
+
+        $edgeHeadlessDest = Join-Path -Path $destBin -ChildPath "edge-headless"
+        if( Test-Path $edgeHeadlessDest ) { Remove-Item $edgeHeadlessDest -Recurse -Force }
+        Move-Item -Path $edgeHeadlessZipRoot -Destination $edgeHeadlessDest
+        Remove-Item $edgeHeadlessTempDir -Recurse -Force
+
+        # Integrity gate: never ship a partially extracted runtime
+        foreach( $edgeHeadlessRequiredFile in @("bin\node.exe", "bin\hq-edge-server.cjs", "bin\dsh.cmd") ) {
+            if( -not (Test-Path (Join-Path $edgeHeadlessDest $edgeHeadlessRequiredFile)) ) {
+                Write-Error "edge-headless staging is missing expected file: $edgeHeadlessRequiredFile"
+                Exit [ExitCodes]::ExtractionFailure
+            }
+        }
+
+        Write-Host "edge-headless $edgeHeadlessVersion installed successfully" -ForegroundColor Green
+    }
     # -------------------------------------------------------------------------
 
     # -------------------------------------------------------------------------
