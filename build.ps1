@@ -127,6 +127,14 @@ param(
     [Parameter(Mandatory=$False, ParameterSetName="preparepackage")]
     [switch]$Portable,
 
+    # 跳过 Copilot 模块构建（注入 -DSKIP_BUILD_COPILOT=ON）
+    [Parameter(Mandatory=$False, ParameterSetName="build")]
+    [switch]$SkipCopilot,
+
+    # 关闭 KiCad 的 wxPython 脚本支持（注入 -DKICAD_SCRIPTING_WXPYTHON=OFF）
+    [Parameter(Mandatory=$False, ParameterSetName="build")]
+    [switch]$NoWxPython,
+
     [Parameter(Mandatory=$False, ParameterSetName="package")]
     [bool]$Prepare = $True,
     
@@ -601,13 +609,36 @@ function Build-Kicad {
         '-DVCPKG_MANIFEST_MODE=ON',
         "-DKICAD_RUN_FROM_BUILD_DIR=1"
     )
+
+    # build-config 可选段，例如 "cmake": { "SKIP_BUILD_COPILOT": "ON" }
+    # 将配置中的键值原样透传为 -D<NAME>=<VALUE>
+    if( $buildConfig.PSObject.Properties.Match("cmake").Count -gt 0 ) {
+        $buildConfig.cmake.PSObject.Properties | ForEach-Object {
+            $cmakeArgs += "-D$($_.Name)=$($_.Value)"
+        }
+    }
+
+    # CLI 开关：跳过 Copilot 模块
+    if( $skipCopilot ) {
+        $cmakeArgs += '-DSKIP_BUILD_COPILOT=ON'
+    }
     
     if ($portable) {
         Write-Host "Building in Portable mode" -ForegroundColor Cyan
         $cmakeArgs += '-DIS_PORTABLE=ON'
     }
 
-    if( $arch -ne [Arch]::arm64 ) {
+    # KICAD_SCRIPTING_WXPYTHON：默认 ON，除非 -NoWxPython 或 build-config 已显式声明
+    $wxPythonSet = $noWxPython
+    if( $buildConfig.PSObject.Properties.Match("cmake").Count -gt 0 -and `
+        $buildConfig.cmake.PSObject.Properties.Name -contains "KICAD_SCRIPTING_WXPYTHON" ) {
+        $wxPythonSet = $true
+    }
+    if( $noWxPython ) {
+        $cmakeArgs += '-DKICAD_SCRIPTING_WXPYTHON=OFF'
+    }
+
+    if( $arch -ne [Arch]::arm64 -and -not $wxPythonSet ) {
         $cmakeArgs += '-DKICAD_SCRIPTING_WXPYTHON=ON';
         if( $settings.SentryDsn -ne "" ) {
             $cmakeArgs += '-DKICAD_USE_SENTRY=ON';
@@ -692,7 +723,11 @@ function Start-Build {
         [Parameter(Mandatory=$False)]
         [bool]$latest = $False,
         [Parameter(Mandatory=$False)]
-        [bool]$portable = $False
+        [bool]$portable = $False,
+        [Parameter(Mandatory=$False)]
+        [bool]$skipCopilot = $False,
+        [Parameter(Mandatory=$False)]
+        [bool]$noWxPython = $False
     )
 
     # NOTE Change to your own fork
@@ -1159,36 +1194,40 @@ function Start-Prepare-Package {
 
     Install-Kicad -arch $arch -buildType $buildType
 
-    # kicad-mcp-client
-    $mcpClientRef = Get-Source-Ref -sourceKey "kicad-mcp-client"
-    if (-not $mcpClientRef) { $mcpClientRef = "branch/main" }
-    
-    $mcpClientDest = Join-Path -Path $destBin -ChildPath "kicad-mcp-client"
-    Get-Source -url "https://github.com/Huaqiu-Electronics/kicad-mcp-client" `
-               -dest $mcpClientDest `
-               -sourceType git `
-               -latest $True `
-               -ref $mcpClientRef
+    # lite 包不带 python，跳过 kicad-mcp-client / kicad-mcp
+    if( -not $lite )
+    {
+        # kicad-mcp-client
+        $mcpClientRef = Get-Source-Ref -sourceKey "kicad-mcp-client"
+        if (-not $mcpClientRef) { $mcpClientRef = "branch/main" }
 
-    if( Test-Path (Join-Path $mcpClientDest ".git") ) {
-        Remove-Item (Join-Path $mcpClientDest ".git") -Recurse -Force
+        $mcpClientDest = Join-Path -Path $destBin -ChildPath "kicad-mcp-client"
+        Get-Source -url "https://github.com/Huaqiu-Electronics/kicad-mcp-client" `
+                   -dest $mcpClientDest `
+                   -sourceType git `
+                   -latest $True `
+                   -ref $mcpClientRef
+
+        if( Test-Path (Join-Path $mcpClientDest ".git") ) {
+            Remove-Item (Join-Path $mcpClientDest ".git") -Recurse -Force
+        }
+
+        # kicad-mcp
+        # NOTE: we'd ship the uv.lock file so that cn users can install from the mirror of the deps , while uvx kicad-mcp will not apply to the uv.lock file
+        $mcpServerRef = Get-Source-Ref -sourceKey "kicad-mcp"
+        if (-not $mcpServerRef) { $mcpServerRef = "branch/main" }
+
+        $mcpServerDest = Join-Path -Path $destBin -ChildPath "kicad-mcp"
+        Get-Source -url "https://github.com/Huaqiu-Electronics/kicad-mcp" `
+                   -dest $mcpServerDest `
+                   -sourceType git `
+                   -latest $True `
+                   -ref $mcpServerRef
+
+        if( Test-Path (Join-Path $mcpServerDest ".git") ) {
+            Remove-Item (Join-Path $mcpServerDest ".git") -Recurse -Force
+        }
     }
-
-    # kicad-mcp
-    # NOTE: we'd ship the uv.lock file so that cn users can install from the mirror of the deps , while uvx kicad-mcp will not apply to the uv.lock file
-    $mcpServerRef = Get-Source-Ref -sourceKey "kicad-mcp"
-    if (-not $mcpServerRef) { $mcpServerRef = "branch/main" }
-
-    $mcpServerDest = Join-Path -Path $destBin -ChildPath "kicad-mcp"
-    Get-Source -url "https://github.com/Huaqiu-Electronics/kicad-mcp" `
-               -dest $mcpServerDest `
-               -sourceType git `
-               -latest $True `
-               -ref $mcpServerRef
-
-    if( Test-Path (Join-Path $mcpServerDest ".git") ) {
-        Remove-Item (Join-Path $mcpServerDest ".git") -Recurse -Force
-    }    
 
     $desthqPlugin = Join-Path -Path $destShare -ChildPath "kicad\resources\hqplugins\"
 
@@ -1238,105 +1277,112 @@ function Start-Prepare-Package {
     Remove-Item $bunTempDir -Recurse -Force
     Write-Host "Bun installed successfully" -ForegroundColor Green
 
-    # -------------------------------------------------------------------------
-    # Install uv (Flattened)
-    # -------------------------------------------------------------------------
-    $uvVersion = "0.9.18"
-    $uvZip = "uv-x86_64-pc-windows-msvc.zip"
-    $uvUrl = "https://github.com/astral-sh/uv/releases/download/$uvVersion/$uvZip"
-    $uvDownloadPath = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath $uvZip
+    # lite 包不带 python，跳过 uv
+    if( -not $lite )
+    {
+        # -------------------------------------------------------------------------
+        # Install uv (Flattened)
+        # -------------------------------------------------------------------------
+        $uvVersion = "0.9.18"
+        $uvZip = "uv-x86_64-pc-windows-msvc.zip"
+        $uvUrl = "https://github.com/astral-sh/uv/releases/download/$uvVersion/$uvZip"
+        $uvDownloadPath = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath $uvZip
 
-    # Use Get-Tool to handle download
-    Get-Tool -ToolName "uv" `
-             -Url $uvUrl `
-             -DestPath $uvDownloadPath `
-             -DownloadPath $uvDownloadPath `
-             -ExtractZip $False
+        # Use Get-Tool to handle download
+        Get-Tool -ToolName "uv" `
+                 -Url $uvUrl `
+                 -DestPath $uvDownloadPath `
+                 -DownloadPath $uvDownloadPath `
+                 -ExtractZip $False
 
-    Write-Host "Extracting and flattening uv to $destBin"
-    $uvTempDir = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath "uv-temp"
-    if (Test-Path $uvTempDir) { Remove-Item $uvTempDir -Recurse -Force }
-    
-    # Extract using 7za
-    & 7za x $uvDownloadPath -o"$uvTempDir" -y > $null
+        Write-Host "Extracting and flattening uv to $destBin"
+        $uvTempDir = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath "uv-temp"
+        if (Test-Path $uvTempDir) { Remove-Item $uvTempDir -Recurse -Force }
 
-    # Flatten copy
-    Get-ChildItem -Path $uvTempDir -Recurse -File | ForEach-Object {
-        Copy-Item -Path $_.FullName -Destination $destBin -Force
+        # Extract using 7za
+        & 7za x $uvDownloadPath -o"$uvTempDir" -y > $null
+
+        # Flatten copy
+        Get-ChildItem -Path $uvTempDir -Recurse -File | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination $destBin -Force
+        }
+        Remove-Item $uvTempDir -Recurse -Force
+        Write-Host "uv installed successfully" -ForegroundColor Green
     }
-    Remove-Item $uvTempDir -Recurse -Force
-    Write-Host "uv installed successfully" -ForegroundColor Green
     # -------------------------------------------------------------------------
 
     # -------------------------------------------------------------------------
     # Install edge-headless (HQ Edge runtime) beside kicad.exe
     # -------------------------------------------------------------------------
-    # The HQ_EDGE_LAUNCHER resolves edge-headless relative to the kicad.exe
-    # directory, so the staged layout must be exactly:
-    #   <kicad.exe dir>\edge-headless\bin\node.exe
-    #   <kicad.exe dir>\edge-headless\bin\hq-edge-server.cjs
-    #   <kicad.exe dir>\edge-headless\bin\dsh.cmd
-    Write-Host "Installing edge-headless $edgeHeadlessVersion..." -ForegroundColor Yellow
+    if( -not $lite )
+    {
+        # The HQ_EDGE_LAUNCHER resolves edge-headless relative to the kicad.exe
+        # directory, so the staged layout must be exactly:
+        #   <kicad.exe dir>\edge-headless\bin\node.exe
+        #   <kicad.exe dir>\edge-headless\bin\hq-edge-server.cjs
+        #   <kicad.exe dir>\edge-headless\bin\dsh.cmd
+        Write-Host "Installing edge-headless $edgeHeadlessVersion..." -ForegroundColor Yellow
 
-    $edgeHeadlessZipPath = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath $edgeHeadlessAsset
+        $edgeHeadlessZipPath = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath $edgeHeadlessAsset
 
-    Get-Tool -ToolName "edge-headless" `
-             -Url $edgeHeadlessDownload `
-             -DestPath $edgeHeadlessZipPath `
-             -DownloadPath $edgeHeadlessZipPath `
-             -Checksum $edgeHeadlessChecksum `
-             -ExtractZip $False
+        Get-Tool -ToolName "edge-headless" `
+                 -Url $edgeHeadlessDownload `
+                 -DestPath $edgeHeadlessZipPath `
+                 -DownloadPath $edgeHeadlessZipPath `
+                 -Checksum $edgeHeadlessChecksum `
+                 -ExtractZip $False
 
-    $edgeHeadlessTempDir = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath "edge-headless-temp"
-    if (Test-Path $edgeHeadlessTempDir) { Remove-Item $edgeHeadlessTempDir -Recurse -Force }
+        $edgeHeadlessTempDir = Join-Path -Path $BuilderPaths.DownloadsRoot -ChildPath "edge-headless-temp"
+        if (Test-Path $edgeHeadlessTempDir) { Remove-Item $edgeHeadlessTempDir -Recurse -Force }
 
-    # Extract using 7za (same path as bun/uv above)
-    & 7za x $edgeHeadlessZipPath -o"$edgeHeadlessTempDir" -y > $null
-    if ($LastExitCode -ne 0) {
-        Write-Error "Failed to extract edge-headless"
-        Exit [ExitCodes]::ExtractionFailure
-    }
-
-    # The release ZIP root contains a single `edge-headless/` folder
-    $edgeHeadlessZipRoot = Join-Path -Path $edgeHeadlessTempDir -ChildPath "edge-headless"
-    if( -not (Test-Path $edgeHeadlessZipRoot) ) {
-        Write-Error "edge-headless ZIP does not contain the expected edge-headless/ root folder"
-        Exit [ExitCodes]::ExtractionFailure
-    }
-
-    # Drop the DSH per-user profile cache (dsh/.dsh). The upstream release asset
-    # bundles a machine-specific profile: tens of thousands of node_modules
-    # files with >260-char paths (which NSIS cannot package under the stage
-    # root) plus a .credentials.yaml. It is recreated by the CLI on first use
-    # and must never be shipped to end users. (Targeted path, no recursive
-    # scan: the tree itself contains >260-char paths.)
-    $edgeHeadlessDshCache = Join-Path -Path $edgeHeadlessZipRoot -ChildPath "dsh\.dsh"
-    if( Test-Path $edgeHeadlessDshCache ) {
-        Write-Host "Removing edge-headless per-user cache: $edgeHeadlessDshCache"
-        try {
-            Remove-Item $edgeHeadlessDshCache -Recurse -Force -ErrorAction Stop
-        } catch {
-            # Some files inside the cache exceed MAX_PATH; bypass the length
-            # limit via the extended-path prefix (works with or without the
-            # LongPathsEnabled OS policy).
-            [System.IO.Directory]::Delete("\\?\" + $edgeHeadlessDshCache, $true)
-        }
-    }
-
-    $edgeHeadlessDest = Join-Path -Path $destBin -ChildPath "edge-headless"
-    if( Test-Path $edgeHeadlessDest ) { Remove-Item $edgeHeadlessDest -Recurse -Force }
-    Move-Item -Path $edgeHeadlessZipRoot -Destination $edgeHeadlessDest
-    Remove-Item $edgeHeadlessTempDir -Recurse -Force
-
-    # Integrity gate: never ship a partially extracted runtime
-    foreach( $edgeHeadlessRequiredFile in @("bin\node.exe", "bin\hq-edge-server.cjs", "bin\dsh.cmd") ) {
-        if( -not (Test-Path (Join-Path $edgeHeadlessDest $edgeHeadlessRequiredFile)) ) {
-            Write-Error "edge-headless staging is missing expected file: $edgeHeadlessRequiredFile"
+        # Extract using 7za (same path as bun/uv above)
+        & 7za x $edgeHeadlessZipPath -o"$edgeHeadlessTempDir" -y > $null
+        if ($LastExitCode -ne 0) {
+            Write-Error "Failed to extract edge-headless"
             Exit [ExitCodes]::ExtractionFailure
         }
-    }
 
-    Write-Host "edge-headless $edgeHeadlessVersion installed successfully" -ForegroundColor Green
+        # The release ZIP root contains a single `edge-headless/` folder
+        $edgeHeadlessZipRoot = Join-Path -Path $edgeHeadlessTempDir -ChildPath "edge-headless"
+        if( -not (Test-Path $edgeHeadlessZipRoot) ) {
+            Write-Error "edge-headless ZIP does not contain the expected edge-headless/ root folder"
+            Exit [ExitCodes]::ExtractionFailure
+        }
+
+        # Drop the DSH per-user profile cache (dsh/.dsh). The upstream release asset
+        # bundles a machine-specific profile: tens of thousands of node_modules
+        # files with >260-char paths (which NSIS cannot package under the stage
+        # root) plus a .credentials.yaml. It is recreated by the CLI on first use
+        # and must never be shipped to end users. (Targeted path, no recursive
+        # scan: the tree itself contains >260-char paths.)
+        $edgeHeadlessDshCache = Join-Path -Path $edgeHeadlessZipRoot -ChildPath "dsh\.dsh"
+        if( Test-Path $edgeHeadlessDshCache ) {
+            Write-Host "Removing edge-headless per-user cache: $edgeHeadlessDshCache"
+            try {
+                Remove-Item $edgeHeadlessDshCache -Recurse -Force -ErrorAction Stop
+            } catch {
+                # Some files inside the cache exceed MAX_PATH; bypass the length
+                # limit via the extended-path prefix (works with or without the
+                # LongPathsEnabled OS policy).
+                [System.IO.Directory]::Delete("\\?\" + $edgeHeadlessDshCache, $true)
+            }
+        }
+
+        $edgeHeadlessDest = Join-Path -Path $destBin -ChildPath "edge-headless"
+        if( Test-Path $edgeHeadlessDest ) { Remove-Item $edgeHeadlessDest -Recurse -Force }
+        Move-Item -Path $edgeHeadlessZipRoot -Destination $edgeHeadlessDest
+        Remove-Item $edgeHeadlessTempDir -Recurse -Force
+
+        # Integrity gate: never ship a partially extracted runtime
+        foreach( $edgeHeadlessRequiredFile in @("bin\node.exe", "bin\hq-edge-server.cjs", "bin\dsh.cmd") ) {
+            if( -not (Test-Path (Join-Path $edgeHeadlessDest $edgeHeadlessRequiredFile)) ) {
+                Write-Error "edge-headless staging is missing expected file: $edgeHeadlessRequiredFile"
+                Exit [ExitCodes]::ExtractionFailure
+            }
+        }
+
+        Write-Host "edge-headless $edgeHeadlessVersion installed successfully" -ForegroundColor Green
+    }
     # -------------------------------------------------------------------------
 
     # -------------------------------------------------------------------------
@@ -1465,49 +1511,66 @@ function Start-Prepare-Package {
     ### We will create these later
     Remove-Item (Join-Path -Path $destBin -ChildPath "\Scripts\") -Recurse -ErrorAction SilentlyContinue
 
-    $siteCustomizeSource = Join-Path -Path $PSScriptRoot -ChildPath "\support\sitecustomize.py"
-    $siteCustomizeDest = Join-Path -Path $destBin -ChildPath "Lib/site-packages"
-    Copy-Item $siteCustomizeSource -Destination $siteCustomizeDest -Force
-    
-    $kicadCmdSource = Join-Path -Path $PSScriptRoot -ChildPath "\support\kicad-cmd.bat"
-    Copy-Item $kicadCmdSource -Destination $destBin -Force
+    if( $lite )
+    {
+        # lite 包精简 Python：KiCad 启动时仍会初始化解释器，必须保留
+        # python3*.dll、DLLs 与 Lib，这里只去掉解释器可执行文件、站点包和用不到的 stdlib
+        Write-Host "Trimming python runtime for lite package" -ForegroundColor Cyan
 
-    ### lets setup pip
-    $hostArch = Get-HostArch
-    if( $arch -eq $hostArch ) {
-        # we can't run this if the python.exe compiled isn't the same arch
-        Write-Host "Ensuring pip is bundled and installed"
-        $pythonBin = Join-Path -Path $destBin -ChildPath "python.exe"
-        & $pythonBin -m ensurepip --upgrade
-        if ($LastExitCode -ne 0) {
-            Write-Error "Error ensuring pip"
-            Exit [ExitCodes]::EnsurePip
-        }
-    }
-
-    if( $arch -ne [Arch]::arm64) {
-        # no wxpython on arm64 due to reqs not existing for the arch
-        $wxRequirements = Join-Path -Path $PSScriptRoot -ChildPath "\support\wxrequirements.txt"
-
-        Write-Host "Making sure the wxPython requirements are included"
-        & $pythonBin -m pip install -r $wxRequirements
-        if ($LastExitCode -ne 0) {
-            Write-Error "Error installing wxpython requirements"
-            Exit [ExitCodes]::WxPythonRequirements
+        foreach( $pythonExe in @("python.exe", "pythonw.exe", "_freeze_module.exe", "venvlauncher.exe", "venvwlauncher.exe") ) {
+            Remove-Item (Join-Path -Path $destBin -ChildPath $pythonExe) -Force -ErrorAction SilentlyContinue
         }
 
-        $extraRequirements = Join-Path -Path $PSScriptRoot -ChildPath "\support\extrarequirements.txt"
-
-        Write-Host "Making sure the wxPython requirements are included"
-        & $pythonBin -m pip install -r $extraRequirements
-        if ($LastExitCode -ne 0) {
-            Write-Error "Error installing extra requirements"
-            Exit [ExitCodes]::ExtraRequirements
-        }       
+        foreach( $pythonDir in @("Lib\site-packages", "Lib\test", "Lib\idlelib", "Lib\turtledemo", "Lib\ensurepip", "Lib\lib2to3", "Lib\msilib", "Lib\venv", "Lib\pydoc_data") ) {
+            Remove-Item (Join-Path -Path $destBin -ChildPath $pythonDir) -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
+    else
+    {
+        $siteCustomizeSource = Join-Path -Path $PSScriptRoot -ChildPath "\support\sitecustomize.py"
+        $siteCustomizeDest = Join-Path -Path $destBin -ChildPath "Lib/site-packages"
+        Copy-Item $siteCustomizeSource -Destination $siteCustomizeDest -Force
 
-    ### patch python manifest
-    Patch-Python-Manifest -PythonRoot $destBin
+        $kicadCmdSource = Join-Path -Path $PSScriptRoot -ChildPath "\support\kicad-cmd.bat"
+        Copy-Item $kicadCmdSource -Destination $destBin -Force
+
+        ### lets setup pip
+        $hostArch = Get-HostArch
+        if( $arch -eq $hostArch ) {
+            # we can't run this if the python.exe compiled isn't the same arch
+            Write-Host "Ensuring pip is bundled and installed"
+            $pythonBin = Join-Path -Path $destBin -ChildPath "python.exe"
+            & $pythonBin -m ensurepip --upgrade
+            if ($LastExitCode -ne 0) {
+                Write-Error "Error ensuring pip"
+                Exit [ExitCodes]::EnsurePip
+            }
+        }
+
+        if( $arch -ne [Arch]::arm64) {
+            # no wxpython on arm64 due to reqs not existing for the arch
+            $wxRequirements = Join-Path -Path $PSScriptRoot -ChildPath "\support\wxrequirements.txt"
+
+            Write-Host "Making sure the wxPython requirements are included"
+            & $pythonBin -m pip install -r $wxRequirements
+            if ($LastExitCode -ne 0) {
+                Write-Error "Error installing wxpython requirements"
+                Exit [ExitCodes]::WxPythonRequirements
+            }
+
+            $extraRequirements = Join-Path -Path $PSScriptRoot -ChildPath "\support\extrarequirements.txt"
+
+            Write-Host "Making sure the wxPython requirements are included"
+            & $pythonBin -m pip install -r $extraRequirements
+            if ($LastExitCode -ne 0) {
+                Write-Error "Error installing extra requirements"
+                Exit [ExitCodes]::ExtraRequirements
+            }
+        }
+
+        ### patch python manifest
+        Patch-Python-Manifest -PythonRoot $destBin
+    }
 
     ## now libxslt
     $xsltprocSource = "$vcpkgInstalledRootPrimary\tools\libxslt\xsltproc.exe"
@@ -1821,7 +1884,9 @@ function Start-Package-Portable {
         [Arch]$arch,
         [Parameter(Mandatory=$False)]
         [ValidateSet('Release', 'Debug')]
-        [string]$buildType = "Release"
+        [string]$buildType = "Release",
+        [Parameter(Mandatory=$False)]
+        [bool]$lite = $False
     )
 
     $packageVersion = Get-KiCad-PackageVersion
@@ -1829,6 +1894,7 @@ function Start-Package-Portable {
     $nsisArch = Get-NSISArch -Arch $arch
     
     Write-Host "Packaging Portable Version" -ForegroundColor Cyan
+    if( $lite ) { Write-Host "Lite package" -ForegroundColor Cyan }
     Write-Host "Package Version: $packageVersion"
 
     $buildName = Get-Build-Name -Arch $arch -BuildType $buildType
@@ -1839,7 +1905,8 @@ function Start-Package-Portable {
         Exit [ExitCodes]::PackageFail
     }
 
-    $outFileName = "$($buildConfig.output_prefix)$packageVersion-$nsisArch.zip"
+    $liteTag = if( $lite ) { "-lite" } else { "" }
+    $outFileName = "$($buildConfig.output_prefix)$packageVersion-$nsisArch$liteTag.zip"
     $outFilePath = Join-Path -Path $BuilderPaths.OutRoot -ChildPath $outFileName
 
     # Zip the entire output directory content
@@ -2090,7 +2157,7 @@ if( $Vcpkg )
 
 if( $Build )
 {
-    Start-Build -arch $Arch -buildType $buildConfig.build_mode -latest $Latest -portable $Portable
+    Start-Build -arch $Arch -buildType $buildConfig.build_mode -latest $Latest -portable $Portable -skipCopilot $SkipCopilot -noWxPython $NoWxPython
 }
 
 if( $MsixAssets )
@@ -2111,7 +2178,7 @@ if( $PackageSentry )
 if( $Package )
 {
     if( $Portable ) {
-        Start-Package-Portable -arch $Arch -buildType $buildConfig.build_mode
+        Start-Package-Portable -arch $Arch -buildType $buildConfig.build_mode -lite $Lite
     }
     elseif( $PackType -eq 'nsis' )
     {
