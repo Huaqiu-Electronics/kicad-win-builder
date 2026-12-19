@@ -1,7 +1,7 @@
 {
-    "name:": "KiCad Huaqiu 10.0.8 ",
+    "name:": "KiCad Huaqiu 10.0.9 ",
     "output_prefix": "kicad-huaqiu-",
-    "package_version": "10.0.8",
+    "package_version": "10.0.9",
     "train": "stable",
     "build_mode": "Release",
     "nsis": {
@@ -12,16 +12,16 @@
             "ref": "branch/release/10.0"
         },
         "symbols": {
-            "ref": "tag/10.0.8"
+            "ref": "tag/10.0.9"
         },
         "footprints": {
-            "ref": "tag/10.0.8"
+            "ref": "tag/10.0.9"
         },
         "3dmodels": {
-            "ref": "tag/10.0.8"
+            "ref": "tag/10.0.9"
         },
         "templates": {
-            "ref": "tag/10.0.8"
+            "ref": "tag/10.0.9"
         },
         "dfm": {
             "ref": "2.0.0"
@@ -30,10 +30,10 @@
             "ref": "6f8e12760e88ac51bd51ada47e3f5939fc37d5eb19124d660c13a940464b1c0b"
         },
         "edge-headless": {
-            "ref": "0.4.15"
+            "ref": "0.4.16"
         },
         "edge-headless-sha256": {
-            "ref": "778f9475ed96ee2012675b44d35386611bbb146835a0cde71f4b23b492314f61"
+            "ref": "362178148cc132dfd6572ee3a8c3478f35a4a278eda6713c8f835b634224cf84"
         },
         "freerouting": {
             "ref": "0.0.1"
