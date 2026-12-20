@@ -18,7 +18,7 @@ env:
   # Use vcpkg's supported override instead of depending on the runner's user profile.
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
   # This repository builds Windows x64 only.
-  VCPKG_CACHE_KEY: vcpkg-Windows-${{ github.run_id }}-${{ github.run_attempt }}
+  VCPKG_CACHE_KEY: vcpkg-Windows-v2-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   refresh_vcpkg_cache:
@@ -35,7 +35,7 @@ jobs:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
-            vcpkg-Windows-
+            vcpkg-Windows-v2-
 
       - name: Configure
         run: ./build.ps1 -Config -UseMsvcCmake $False
@@ -50,11 +50,12 @@ jobs:
         run: ./build.ps1 -Vcpkg -Latest -Arch x64
 
       - name: Configure KiCad and install manifest dependencies
+        id: vcpkg_install
         timeout-minutes: 300
         run: ./build.ps1 -Build -Latest -Arch x64 -BuildType Release -ConfigureOnly
 
       - name: Save vcpkg cache
-        if: always()
+        if: always() && steps.vcpkg_install.conclusion != 'skipped'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
