@@ -16,7 +16,7 @@ env:
   # Use vcpkg's supported override instead of depending on the runner's user profile.
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
   # This repository builds Windows x64 only.
-  VCPKG_CACHE_KEY: vcpkg-Windows-${{ github.run_id }}-${{ github.run_attempt }}
+  VCPKG_CACHE_KEY: vcpkg-Windows-v2-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   prepare_vcpkg:
@@ -33,7 +33,7 @@ jobs:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
-            vcpkg-Windows-
+            vcpkg-Windows-v2-
 
       - name: Configure
         run: ./build.ps1 -Config -UseMsvcCmake $False
@@ -51,13 +51,14 @@ jobs:
       # path. ConfigureOnly runs the exact Build-KiCad CMake configuration but
       # deliberately skips compiling KiCad itself.
       - name: Configure KiCad and install manifest dependencies
+        id: vcpkg_install
         timeout-minutes: 300
         run: ./build.ps1 -Build -Latest -Arch x64 -BuildType Release -ConfigureOnly
 
       # Save partial progress after a graceful step timeout as well as success.
       # The job has 60 minutes remaining after the 300-minute configure timeout.
       - name: Save vcpkg cache
-        if: always()
+        if: always() && steps.vcpkg_install.conclusion != 'skipped'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
@@ -68,8 +69,6 @@ jobs:
     needs: prepare_vcpkg
     runs-on: windows-2022
     timeout-minutes: 240
-    permissions:
-      contents: write
     steps:
       - name: Get latest tag
         uses: oprypin/find-latest-tag@v1
