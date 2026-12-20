@@ -1,10 +1,9 @@
 name: Refresh vcpkg cache
 
 on:
+  # Run manually when preparing for an upstream KiCad/vcpkg dependency update.
+  # The packaging workflow also prepares this cache automatically before builds.
   workflow_dispatch:
-  schedule:
-    # Keep the Windows x64 vcpkg binary cache warm without producing KiCad releases.
-    - cron: "17 3 */5 * *"
 
 permissions:
   contents: read
@@ -13,22 +12,26 @@ concurrency:
   group: vcpkg-cache-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  VCPKG_ARCHIVE_DIR: 'C:\Users\runneradmin\AppData\Local\vcpkg\archives'
+  VCPKG_CACHE_KEY: vcpkg-${{ runner.os }}-x64-${{ github.run_id }}-${{ github.run_attempt }}
+
 jobs:
   refresh_vcpkg_cache:
+    name: Resolve manifest dependencies (no KiCad compile)
     runs-on: windows-2022
-    timeout-minutes: 180
-
+    timeout-minutes: 360
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Restore vcpkg cache
         uses: actions/cache/restore@v4
         with:
-          path: C:\\Users\\runneradmin\\AppData\\Local\\vcpkg\\archives
-          key: vcpkg-${{ runner.os }}-${{ github.run_id }}
+          path: ${{ env.VCPKG_ARCHIVE_DIR }}
+          key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
-            vcpkg-${{ runner.os }}-
+            vcpkg-${{ runner.os }}-x64-
 
       - name: Configure
         run: ./build.ps1 -Config -UseMsvcCmake $False
@@ -39,12 +42,16 @@ jobs:
       - name: Setup environment
         run: ./build.ps1 -Env -Arch x64
 
-      - name: Prepare vcpkg dependencies
-        run: ./build.ps1 -Vcpkg -Arch x64
+      - name: Prepare vcpkg toolchain
+        run: ./build.ps1 -Vcpkg -Latest -Arch x64
+
+      - name: Configure KiCad and install manifest dependencies
+        timeout-minutes: 300
+        run: ./build.ps1 -Build -Latest -Arch x64 -BuildType Release -ConfigureOnly
 
       - name: Save vcpkg cache
-        if: success()
+        if: always()
         uses: actions/cache/save@v4
         with:
-          key: vcpkg-${{ runner.os }}-${{ github.run_id }}
-          path: C:\\Users\\runneradmin\\AppData\\Local\\vcpkg\\archives
+          path: ${{ env.VCPKG_ARCHIVE_DIR }}
+          key: ${{ env.VCPKG_CACHE_KEY }}
