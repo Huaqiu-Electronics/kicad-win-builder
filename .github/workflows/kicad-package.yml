@@ -86,7 +86,7 @@ jobs:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
-            vcpkg-Windows-
+            vcpkg-Windows-v2-
 
       - name: Configure
         run: ./build.ps1 -Config -UseMsvcCmake $False
@@ -163,7 +163,7 @@ jobs:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
-            vcpkg-Windows-
+            vcpkg-Windows-v2-
 
       - name: Configure
         run: ./build.ps1 -Config -UseMsvcCmake $False
