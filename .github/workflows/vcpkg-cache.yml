@@ -14,7 +14,7 @@ concurrency:
 
 env:
   VCPKG_ARCHIVE_DIR: 'C:\Users\runneradmin\AppData\Local\vcpkg\archives'
-  VCPKG_CACHE_KEY: vcpkg-${{ runner.os }}-x64-${{ github.run_id }}-${{ github.run_attempt }}
+  VCPKG_CACHE_KEY: vcpkg-Windows-x64-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   refresh_vcpkg_cache:
