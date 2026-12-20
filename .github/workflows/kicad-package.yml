@@ -3,13 +3,72 @@ name: KiCAD client packaging
 on:
   workflow_dispatch:
 
-jobs:
-  # ------------------------------------------------------------
-  # FULL INSTALLER PACKAGE
-  # ------------------------------------------------------------
-  create_full_package:
-    runs-on: windows-2022
+permissions:
+  contents: read
 
+# Do not cancel an active multi-hour build when another dispatch is submitted.
+# Queue the newer request instead of consuming additional Windows runner minutes.
+concurrency:
+  group: kicad-package-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Use vcpkg's supported override instead of depending on the runner's user profile.
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+  # This repository builds Windows x64 only.
+  VCPKG_CACHE_KEY: vcpkg-Windows-v2-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  prepare_vcpkg:
+    name: Prepare vcpkg manifest dependencies
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Restore vcpkg cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ env.VCPKG_CACHE_KEY }}
+          restore-keys: |
+            vcpkg-Windows-v2-
+
+      - name: Configure
+        run: ./build.ps1 -Config -UseMsvcCmake $False
+
+      - name: Init tools
+        run: ./build.ps1 -Init
+
+      - name: Setup environment
+        run: ./build.ps1 -Env -Arch x64
+
+      - name: Prepare vcpkg toolchain
+        run: ./build.ps1 -Vcpkg -Latest -Arch x64
+
+      # CMake's manifest-mode install is the authoritative dependency resolution
+      # path. ConfigureOnly runs the exact Build-KiCad CMake configuration but
+      # deliberately skips compiling KiCad itself.
+      - name: Configure KiCad and install manifest dependencies
+        id: vcpkg_install
+        timeout-minutes: 300
+        run: ./build.ps1 -Build -Latest -Arch x64 -BuildType Release -ConfigureOnly
+
+      # Save partial progress after a graceful step timeout as well as success.
+      # The job has 60 minutes remaining after the 300-minute configure timeout.
+      - name: Save vcpkg cache
+        if: always() && steps.vcpkg_install.conclusion != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ env.VCPKG_CACHE_KEY }}
+
+  create_full_package:
+    name: Create full package (NSIS)
+    needs: prepare_vcpkg
+    runs-on: windows-2022
+    timeout-minutes: 240
     steps:
       - name: Get latest tag
         uses: oprypin/find-latest-tag@v1
@@ -19,37 +78,33 @@ jobs:
         id: latest-release
 
       - name: Checkout repo
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
-      - name: Restore vcpkg cache
+      - name: Restore prepared vcpkg cache
         uses: actions/cache/restore@v4
         with:
-          path: C:\Users\runneradmin\AppData\Local\vcpkg\archives
-          key: vcpkg-${{ runner.os }}-${{ github.run_id }}
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
-            vcpkg-${{ runner.os }}-
+            vcpkg-Windows-v2-
 
-      # ---------------- BUILD ----------------
       - name: Configure
         run: ./build.ps1 -Config -UseMsvcCmake $False
 
       - name: Init tools
         run: ./build.ps1 -Init
 
-      - name: Setup env
+      - name: Setup environment
         run: ./build.ps1 -Env -Arch x64
 
-      - name: Prepare vcpkg
+      - name: Prepare vcpkg toolchain
         run: ./build.ps1 -Vcpkg -Latest -Arch x64
 
       - name: Build
         run: ./build.ps1 -Build -Latest -Arch x64 -BuildType Release
 
-      # The edge-headless release tree contains node_modules paths >260 chars
-      # under the CI stage root; enable the OS long-path policy before staging
-      # (PreparePackage strips the per-user .dsh cache) and NSIS compilation.
       - name: Enable Windows long paths
-        run: Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1
+        run: Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem' -Name LongPathsEnabled -Value 1
 
       - name: Prepare package
         run: ./build.ps1 -PreparePackage -Arch x64 -BuildType Release
@@ -57,16 +112,6 @@ jobs:
       - name: Package (NSIS)
         run: ./build.ps1 -Package -PackType Nsis -Arch x64 -BuildType Release -DebugSymbols -Prepare:$False
 
-      # ---------------- CACHE (SAVE) ----------------
-
-      - name: Save vcpkg cache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          key: vcpkg-${{ runner.os }}-${{ github.run_id }}
-          path: C:\Users\runneradmin\AppData\Local\vcpkg\archives
-
-      # ---------------- UPLOAD ----------------
       - name: Upload installer
         uses: svenstaro/upload-release-action@v2
         with:
@@ -94,12 +139,13 @@ jobs:
           overwrite: true
           tag: ${{ steps.latest-release.outputs.tag }}
 
-  # ------------------------------------------------------------
-  # PORTABLE PACKAGE
-  # ------------------------------------------------------------
   create_portable_package:
+    name: Create portable package (ZIP)
+    needs: prepare_vcpkg
     runs-on: windows-2022
-
+    timeout-minutes: 240
+    permissions:
+      contents: write
     steps:
       - name: Get latest tag
         uses: oprypin/find-latest-tag@v1
@@ -109,27 +155,26 @@ jobs:
         id: latest-release
 
       - name: Checkout repo
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
-      - name: Restore vcpkg cache
+      - name: Restore prepared vcpkg cache
         uses: actions/cache/restore@v4
         with:
-          path: C:\Users\runneradmin\AppData\Local\vcpkg\archives
-          key: vcpkg-${{ runner.os }}-${{ github.run_id }}
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
-            vcpkg-${{ runner.os }}-
+            vcpkg-Windows-v2-
 
-      # ---------------- BUILD ----------------
       - name: Configure
         run: ./build.ps1 -Config -UseMsvcCmake $False
 
       - name: Init tools
         run: ./build.ps1 -Init
 
-      - name: Setup env
+      - name: Setup environment
         run: ./build.ps1 -Env -Arch x64
 
-      - name: Prepare vcpkg
+      - name: Prepare vcpkg toolchain
         run: ./build.ps1 -Vcpkg -Latest -Arch x64
 
       - name: Build (portable)
@@ -141,16 +186,6 @@ jobs:
       - name: Package (ZIP)
         run: ./build.ps1 -Package -Arch x64 -BuildType Release -Portable -Prepare:$False
 
-      # ---------------- CACHE (SAVE) ----------------
-
-      - name: Save vcpkg cache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          key: vcpkg-${{ runner.os }}-${{ github.run_id }}
-          path: C:\Users\runneradmin\AppData\Local\vcpkg\archives
-
-      # ---------------- UPLOAD ----------------
       - name: Upload portable zip
         uses: svenstaro/upload-release-action@v2
         with:

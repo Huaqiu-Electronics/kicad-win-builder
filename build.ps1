@@ -66,6 +66,9 @@ param(
     [Parameter(Position = 0, Mandatory=$True, ParameterSetName="build")]
     [Switch]$Build,
 
+    [Parameter(Mandatory=$False, ParameterSetName="build")]
+    [Switch]$ConfigureOnly,
+
     [Parameter(Position = 0, Mandatory=$True, ParameterSetName="vcpkg")]
     [Switch]$Vcpkg,
 
@@ -533,7 +536,9 @@ function Build-Kicad {
         [Parameter(Mandatory=$False)]
         [bool]$fresh = $False,
         [Parameter(Mandatory=$False)]
-        [bool]$portable = $False
+        [bool]$portable = $False,
+        [Parameter(Mandatory=$False)]
+        [bool]$configureOnly = $False
     )
 
     $buildName = Get-Build-Name -Arch $arch -BuildType $buildType
@@ -639,6 +644,8 @@ function Build-Kicad {
         Write-Error "Failure generating cmake"
         Pop-Location
         Exit [ExitCodes]::CMakeGenerationFailure
+    } elseif ($configureOnly) {
+        Write-Host "CMake configuration complete; vcpkg manifest dependencies are prepared." -ForegroundColor Green
     } else {
         Write-Host "Invoking cmake build" -ForegroundColor Yellow
 
@@ -692,7 +699,9 @@ function Start-Build {
         [Parameter(Mandatory=$False)]
         [bool]$latest = $False,
         [Parameter(Mandatory=$False)]
-        [bool]$portable = $False
+        [bool]$portable = $False,
+        [Parameter(Mandatory=$False)]
+        [bool]$configureOnly = $False
     )
 
     # NOTE Change to your own fork
@@ -729,7 +738,7 @@ function Start-Build {
                    -ref (Get-Source-Ref -sourceKey "templates")
     }
     
-    Build-KiCad -arch $arch -buildType $buildType -portable $portable
+    Build-KiCad -arch $arch -buildType $buildType -portable $portable -configureOnly $configureOnly
 }
 
 
@@ -2090,7 +2099,7 @@ if( $Vcpkg )
 
 if( $Build )
 {
-    Start-Build -arch $Arch -buildType $buildConfig.build_mode -latest $Latest -portable $Portable
+    Start-Build -arch $Arch -buildType $buildConfig.build_mode -latest $Latest -portable $Portable -configureOnly $ConfigureOnly
 }
 
 if( $MsixAssets )
