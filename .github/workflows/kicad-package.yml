@@ -13,7 +13,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VCPKG_ARCHIVE_DIR: 'C:\Users\runneradmin\AppData\Local\vcpkg\archives'
+  # Use vcpkg's supported override instead of depending on the runner's user profile.
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\\.vcpkg-cache
   VCPKG_CACHE_KEY: vcpkg-Windows-x64-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
@@ -28,7 +29,7 @@ jobs:
       - name: Restore vcpkg cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ env.VCPKG_ARCHIVE_DIR }}
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
             vcpkg-${{ runner.os }}-x64-
@@ -58,7 +59,7 @@ jobs:
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: ${{ env.VCPKG_ARCHIVE_DIR }}
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ env.VCPKG_CACHE_KEY }}
 
   create_full_package:
@@ -82,7 +83,7 @@ jobs:
       - name: Restore prepared vcpkg cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ env.VCPKG_ARCHIVE_DIR }}
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
             vcpkg-${{ runner.os }}-x64-
@@ -159,7 +160,7 @@ jobs:
       - name: Restore prepared vcpkg cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ env.VCPKG_ARCHIVE_DIR }}
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
             vcpkg-${{ runner.os }}-x64-
