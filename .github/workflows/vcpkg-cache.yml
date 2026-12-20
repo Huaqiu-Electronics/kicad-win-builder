@@ -1,8 +1,10 @@
 name: Refresh vcpkg cache
 
 on:
-  # Run manually when preparing for an upstream KiCad/vcpkg dependency update.
-  # The packaging workflow also prepares this cache automatically before builds.
+  # Keep the dependency cache reasonably fresh without frequent runner consumption.
+  # Also allow an explicit refresh before adopting an upstream KiCad dependency bump.
+  schedule:
+    - cron: "17 3 1,15 * *"
   workflow_dispatch:
 
 permissions:
