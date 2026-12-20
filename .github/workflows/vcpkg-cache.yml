@@ -17,7 +17,8 @@ concurrency:
 env:
   # Use vcpkg's supported override instead of depending on the runner's user profile.
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
-  VCPKG_CACHE_KEY: vcpkg-Windows-x64-${{ github.run_id }}-${{ github.run_attempt }}
+  # This repository builds Windows x64 only.
+  VCPKG_CACHE_KEY: vcpkg-Windows-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   refresh_vcpkg_cache:
@@ -34,7 +35,7 @@ jobs:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ env.VCPKG_CACHE_KEY }}
           restore-keys: |
-            vcpkg-${{ runner.os }}-x64-
+            vcpkg-Windows-
 
       - name: Configure
         run: ./build.ps1 -Config -UseMsvcCmake $False
