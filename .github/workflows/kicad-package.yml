@@ -159,3 +159,69 @@ jobs:
           asset_name: kicad-huaqiu-${{ steps.latest-release.outputs.tag }}-x86_64.zip
           overwrite: true
           tag: ${{ steps.latest-release.outputs.tag }}
+
+  # ------------------------------------------------------------
+  # LITE INSTALLER PACKAGE (no copilot, libraries downloaded at install time)
+  # ------------------------------------------------------------
+  create_lite_package:
+    runs-on: windows-2022
+
+    steps:
+      - name: Get latest tag
+        uses: oprypin/find-latest-tag@v1
+        with:
+          repository: Huaqiu-Electronics/kicad-win-builder
+          releases-only: true
+        id: latest-release
+
+      - name: Checkout repo
+        uses: actions/checkout@v3
+
+      - name: Restore vcpkg cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\Users\runneradmin\AppData\Local\vcpkg\archives
+          key: vcpkg-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-
+
+      # ---------------- BUILD ----------------
+      - name: Configure
+        run: ./build.ps1 -Config -UseMsvcCmake $False
+
+      - name: Init tools
+        run: ./build.ps1 -Init
+
+      - name: Setup env
+        run: ./build.ps1 -Env -Arch x64
+
+      - name: Prepare vcpkg
+        run: ./build.ps1 -Vcpkg -Latest -Arch x64
+
+      - name: Build (no copilot, no wxpython, portable)
+        run: ./build.ps1 -Build -Latest -Arch x64 -BuildType Release -Portable -SkipCopilot -NoWxPython
+
+      - name: Prepare package (lite portable)
+        run: ./build.ps1 -PreparePackage -Arch x64 -BuildType Release -Lite -Portable
+
+      - name: Package (portable zip, lite)
+        run: ./build.ps1 -Package -Arch x64 -BuildType Release -Lite -Portable -Prepare:$False
+
+      # ---------------- CACHE (SAVE) ----------------
+
+      - name: Save vcpkg cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          key: vcpkg-${{ runner.os }}-${{ github.run_id }}
+          path: C:\Users\runneradmin\AppData\Local\vcpkg\archives
+
+      # ---------------- UPLOAD ----------------
+      - name: Upload lite portable zip
+        uses: svenstaro/upload-release-action@v2
+        with:
+          repo_token: ${{ secrets.HUAQIU_ELECTRONICS_TOKEN }}
+          file: ./.out/kicad-huaqiu-${{ steps.latest-release.outputs.tag }}-x86_64-lite.zip
+          asset_name: kicad-huaqiu-${{ steps.latest-release.outputs.tag }}-x86_64-lite.zip
+          overwrite: true
+          tag: ${{ steps.latest-release.outputs.tag }}
